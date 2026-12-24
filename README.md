@@ -8,7 +8,7 @@ A Home Assistant custom integration that reads the **face-recognition events of 
 
 ## Features
 
-- Poll the camera for face events; map camera **Face IDs → names** (the camera itself only knows IDs).
+- Poll the camera for face events (default every **5 seconds**; existing entries keep their stored interval — lower it manually in options if you still have 10s); map camera **Face IDs → names**.
 - Strangers are tracked automatically, so you can promote an unknown ID to a named person later.
 - **Several faces in one event** are each handled separately (e.g. a known person together with a stranger).
 - Per-event de-duplication, with a cooldown for known people.
@@ -27,6 +27,7 @@ A Home Assistant custom integration that reads the **face-recognition events of 
 
 - Home Assistant **2026.9.4** or newer (minimum declared version).
 - A Tapo **C260** with face recognition enabled in the Tapo app, and a camera account (username + Cloud Password).
+- A **microSD card installed in the camera** — face events are read from the camera's on-card detection list (`searchDetectionList`). Without a card the camera returns `-71114 STORAGE_NOT_EXIST` and no face events are available; the integration then reports `no_storage` in its health instead of failing setup.
 - Optional: the [Tapo-Control](https://github.com/JurajNyiri/HomeAssistant-Tapo-Control) integration for the same camera.
 
 ## Tested environment
@@ -156,8 +157,17 @@ When a Tapo-Control config entry for the same camera IP exists and its controlle
 
 Everything stays local. Camera credentials are stored in the Home Assistant config entry (like any integration). Face-ID → name mappings are stored in the config entry options; stranger lists and history are stored in `.storage/tapo_c260_face.*`. No faces or images are stored – only the numeric IDs the camera reports.
 
+## Experimental options (0.2.0, all off by default)
+
+Configure → Polling / Dedup. These are **untested on real C260 hardware**; enable one at a time and watch the health sensors:
+
+- **Burst-poll trigger entity** — pick an existing person/motion `binary_sensor` (e.g. from Tapo-Control/ONVIF). When it turns on, the integration polls immediately and again after ~2/5/10 seconds instead of waiting for the regular interval. No extra ONVIF subscription is opened.
+- **Clear current face after (seconds)** — `0` (default) keeps the last face forever. When > 0, `Face Name`/`Face ID`/`Face Recognized` clear after that many seconds without a newer face event (`Last Seen` is kept).
+- **Sync names from camera gallery** — reads names set in the Tapo app via `searchFacesInfo` (hourly, and when a new unknown Face ID appears). Manual Face ID → name mappings always win over gallery names; people tagged as strangers in the gallery stay unnamed.
+
 ## Known limitations
 
+- Experimental options above are untested on real hardware.
 - Tested on one camera model (C260) with firmware `1.2.3 Build 260805 Rel.20715n` and `1.3.2 Build 260902 Rel.25093n`.
 - Statistics and time history start from the version that introduced them.
 - Entity names are English; the Face Manager panel and the config flow are available in English and Vietnamese.

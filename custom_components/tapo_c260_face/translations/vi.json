@@ -81,12 +81,15 @@
       },
       "polling": {
         "title": "Polling / Dedup",
-        "description": "Điều chỉnh tần suất đọc event và dedup.",
+        "description": "Điều chỉnh tần suất đọc event và dedup. Các tuỳ chọn thử nghiệm mặc định tắt: binary_sensor người/chuyển động kích hoạt burst-poll, tự xoá khuôn mặt hiện tại, và đồng bộ tên từ gallery của camera (chưa kiểm chứng trên C260).",
         "data": {
           "poll_interval": "Polling interval (giây)",
           "history_seconds": "History window (giây)",
           "dedup_seconds": "Dedup interval (giây)",
-          "stranger_clear_seconds": "Tự tắt \"Stranger Detected\" sau (giây)"
+          "stranger_clear_seconds": "Tự tắt \"Stranger Detected\" sau (giây)",
+          "trigger_entity": "Entity kích hoạt burst-poll (thử nghiệm, tuỳ chọn)",
+          "face_clear_seconds": "Xoá khuôn mặt hiện tại sau (giây, 0 = không xoá, thử nghiệm)",
+          "sync_gallery_names": "Đồng bộ tên từ gallery của camera (thử nghiệm)"
         }
       },
       "unknown_faces": {

@@ -50,6 +50,7 @@ async def async_setup_entry(
     # Make the coordinator available to the Face Manager even if the initial
     # refresh fails. The panel can then still show/manage saved Face IDs.
     entry.runtime_data = coordinator
+    entry.async_on_unload(coordinator.async_cancel_timers)
     # Đăng ký listener TRƯỚC first refresh: nếu camera chưa sẵn sàng (setup retry)
     # thì tắt/bật và đổi tên sidebar vẫn có tác dụng. Listener tự gỡ khi setup lỗi.
     entry.async_on_unload(entry.add_update_listener(async_update_options))

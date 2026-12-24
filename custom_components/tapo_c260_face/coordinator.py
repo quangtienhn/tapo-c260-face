@@ -10,7 +10,11 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.debounce import Debouncer
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.helpers.update_coordinator import (
@@ -23,6 +27,8 @@ from .api import (
     TapoC260AuthError,
     TapoC260ConnectionError,
     TapoC260ProtocolError,
+    TapoC260RateLimitError,
+    TapoC260StorageError,
 )
 from .const import (
     ATTR_ALARM_TYPE,
@@ -39,18 +45,25 @@ from .const import (
     CONF_FACES,
     CONF_HISTORY_SECONDS,
     CONF_MAX_UNKNOWN_FACES,
+    CONF_FACE_CLEAR_SECONDS,
     CONF_POLL_INTERVAL,
     CONF_RETENTION_DAYS,
     CONF_STRANGER_CLEAR_SECONDS,
+    CONF_SYNC_GALLERY_NAMES,
+    CONF_TRIGGER_ENTITY,
     DEFAULT_DEDUP_SECONDS,
+    DEFAULT_FACE_CLEAR_SECONDS,
     DEFAULT_FACE_NAME,
     DEFAULT_HISTORY_SECONDS,
     DEFAULT_MAX_UNKNOWN_FACES,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_RETENTION_DAYS,
     DEFAULT_STRANGER_CLEAR_SECONDS,
+    DEFAULT_SYNC_GALLERY_NAMES,
+    DEFAULT_TRIGGER_ENTITY,
     DOMAIN,
     EVENT_FACE_DETECTED,
+    MAX_FACE_CLEAR_SECONDS,
     MAX_MAX_UNKNOWN_FACES,
     MAX_RETENTION_DAYS,
     MAX_STRANGER_CLEAR_SECONDS,
@@ -59,6 +72,7 @@ from .const import (
     MIN_STRANGER_CLEAR_SECONDS,
 )
 from .history import FaceHistory
+from .protocol import compute_window_seconds
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -133,6 +147,20 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.stranger_active = False
         self._stranger_unsub: Callable[[], None] | None = None
         self._face_listeners: list[Callable[[dict[str, Any]], None]] = []
+        # 0.2.0: no-storage health, narrow-window gap tracking, and the
+        # opt-in trigger / expiry / gallery features.
+        self._no_storage = False
+        self._last_success_monotonic: float | None = None
+        self._gallery_names: dict[str, str] = {}
+        self._gallery_last_refresh: float = 0.0
+        self._gallery_task: Any | None = None
+        self._gallery_refresh_pending = False
+        self._trigger_unsub: Callable[[], None] | None = None
+        self._registered_trigger_entity: str = ""
+        self._burst_unsubs: list[Callable[[], None]] = []
+        self._expiry_unsub: Callable[[], None] | None = None
+        self._current_event_key: tuple[Any, Any, str] | None = None
+        self._expired_event_key: tuple[Any, Any, str] | None = None
 
         options = entry.options
         self.stranger_clear_seconds = _clamp(
@@ -162,6 +190,18 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.dedup_seconds = int(
             options.get(CONF_DEDUP_SECONDS, DEFAULT_DEDUP_SECONDS)
         )
+        self.trigger_entity = str(
+            options.get(CONF_TRIGGER_ENTITY, DEFAULT_TRIGGER_ENTITY) or ""
+        ).strip()
+        self.face_clear_seconds = _clamp(
+            options.get(CONF_FACE_CLEAR_SECONDS),
+            DEFAULT_FACE_CLEAR_SECONDS,
+            0,
+            MAX_FACE_CLEAR_SECONDS,
+        )
+        self.sync_gallery_names = bool(
+            options.get(CONF_SYNC_GALLERY_NAMES, DEFAULT_SYNC_GALLERY_NAMES)
+        )
 
         super().__init__(
             hass,
@@ -170,12 +210,26 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             config_entry=entry,
             update_interval=timedelta(seconds=self.poll_interval),
             always_update=True,
+            # HA's default 10s request-refresh cooldown would swallow
+            # burst-poll triggers; 2s still coalesces duplicates.
+            request_refresh_debouncer=Debouncer(
+                hass, _LOGGER, cooldown=2, immediate=True
+            ),
         )
 
     @property
     def unknown_faces(self) -> dict[str, dict[str, Any]]:
         """Return discovered Face IDs not currently mapped."""
-        return dict(self._unknown_faces)
+        return {
+            face_id: value
+            for face_id, value in self._unknown_faces.items()
+            if face_id not in self._gallery_names
+        }
+
+    @property
+    def gallery_faces(self) -> dict[str, str]:
+        """Names synced from the camera gallery (experimental, opt-in)."""
+        return dict(self._gallery_names)
 
     @property
     def known_face_count(self) -> int:
@@ -185,7 +239,7 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
     @property
     def unknown_face_count(self) -> int:
         """Return number of discovered unknown faces."""
-        return len(self._unknown_faces)
+        return len(self.unknown_faces)
 
     @property
     def faces(self) -> dict[str, str]:
@@ -206,10 +260,13 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def lookup_face(self, face_id: str) -> tuple[str, bool]:
-        """Map Face ID to configured name."""
+        """Map Face ID to a name: manual map > camera gallery > Stranger."""
         name = self.faces.get(str(face_id))
         if name:
             return name, True
+        gallery_name = self._gallery_names.get(str(face_id))
+        if gallery_name:
+            return gallery_name, True
         return DEFAULT_FACE_NAME, False
 
     def _find_tapo_control_controller(self) -> tuple[str, Any | None]:
@@ -282,6 +339,7 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         await self._unknown_store.async_save(self._unknown_faces)
         self._schedule_history_save()
+        self._register_trigger_listener()
 
         mode, controller = self._find_tapo_control_controller()
         self.api.shared_controller = controller if mode == "shared" else None
@@ -325,7 +383,9 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Sức khoẻ integration: để biết camera mất kết nối chứ không phải "không có ai"."""
         stale_after = max(self.poll_interval * 3, 60)
         now = dt_util.utcnow()
-        if self._consecutive_failures:
+        if self._no_storage:
+            status = "no_storage"
+        elif self._consecutive_failures:
             status = "error"
         elif self._mode == "wait":
             status = "waiting"
@@ -337,7 +397,11 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             status = "ok"
         return {
             "status": status,
-            "connected": status in ("ok", "waiting"),
+            "connected": status in ("ok", "waiting", "no_storage"),
+            "no_storage": self._no_storage,
+            "time_correction": self.api._time_correction,
+            "gallery_names": len(self._gallery_names),
+            "trigger_entity": self.trigger_entity or None,
             "mode": self._mode,
             "last_success": self._last_success.isoformat() if self._last_success else None,
             "last_attempt": self._last_attempt.isoformat() if self._last_attempt else None,
@@ -372,36 +436,74 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._wait_polls = 0
 
         fetch_started = time.monotonic()
-        if mode == "shared":
-            try:
-                events = await self.api.async_search_detection_list(self.history_seconds)
-            except (TapoC260AuthError, TapoC260ConnectionError, TapoC260ProtocolError) as exc:
-                # Shared-controller failures are transient from this
-                # integration's perspective; never initiate a second login.
-                raise UpdateFailed(f"Shared Tapo-Control request failed: {exc}") from exc
-        else:
-            try:
-                if self.api._secure is None:
-                    await self.api.async_login()
-                events = await self.api.async_search_detection_list(self.history_seconds)
-            except TapoC260AuthError:
+        gap = (
+            None
+            if self._last_success_monotonic is None
+            else fetch_started - self._last_success_monotonic
+        )
+        window_seconds = compute_window_seconds(
+            self.poll_interval, self.history_seconds, gap
+        )
+        try:
+            if mode == "shared":
+                events = await self.api.async_search_detection_list(
+                    window_seconds
+                )
+            else:
                 try:
+                    if self.api._secure is None:
+                        await self.api.async_login()
+                    events = await self.api.async_search_detection_list(
+                        window_seconds
+                    )
+                except TapoC260AuthError:
                     await self.api.async_login()
-                    events = await self.api.async_search_detection_list(self.history_seconds)
-                except TapoC260AuthError as exc:
-                    raise ConfigEntryAuthFailed(
-                        translation_domain=DOMAIN,
-                        translation_key="authentication_failed",
-                    ) from exc
-                except (TapoC260ConnectionError, TapoC260ProtocolError) as exc:
-                    raise UpdateFailed(str(exc)) from exc
-            except (TapoC260ConnectionError, TapoC260ProtocolError) as exc:
-                raise UpdateFailed(str(exc)) from exc
+                    events = await self.api.async_search_detection_list(
+                        window_seconds
+                    )
+        except TapoC260StorageError as exc:
+            # No microSD: camera is reachable but has no detection list.
+            # Surface it in health and keep entities available instead of
+            # an opaque setup-retry loop. Baseline stays pending so old
+            # events are not replayed once a card is inserted.
+            self._no_storage = True
+            self._last_response_ms = round(
+                (time.monotonic() - fetch_started) * 1000
+            )
+            self._last_error = str(exc)
+            self._last_error_time = dt_util.utcnow()
+            self._consecutive_failures = 0
+            return self.data or {
+                ATTR_FACE_ID: None,
+                ATTR_NAME: DEFAULT_FACE_NAME,
+                ATTR_RECOGNIZED: False,
+            }
+        except TapoC260RateLimitError as exc:
+            raise UpdateFailed(str(exc)) from exc
+        except TapoC260AuthError as exc:
+            if mode == "shared":
+                raise UpdateFailed(
+                    f"Shared Tapo-Control request failed: {exc}"
+                ) from exc
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="authentication_failed",
+            ) from exc
+        except (TapoC260ConnectionError, TapoC260ProtocolError) as exc:
+            if mode == "shared":
+                raise UpdateFailed(
+                    f"Shared Tapo-Control request failed: {exc}"
+                ) from exc
+            raise UpdateFailed(str(exc)) from exc
 
         # Poll thật sự thành công (đã lấy được danh sách event từ camera).
         self._last_response_ms = round((time.monotonic() - fetch_started) * 1000)
         self._last_success = dt_util.utcnow()
+        self._last_success_monotonic = time.monotonic()
         self._consecutive_failures = 0
+        self._no_storage = False
+        self._last_error = None
+        self._maybe_schedule_gallery_refresh()
 
         latest: dict[str, Any] | None = None
         latest_key: tuple[float, float, int] | None = None
@@ -497,7 +599,7 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
                         continue
                     self._last_face_event[face_id] = now
                 else:
-                    await self._record_unknown_face(face_id)
+                    self._record_unknown_face(face_id)
 
                 payload = build_payload(candidate)
                 self._events_processed += 1
@@ -508,6 +610,9 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._mark_stranger()
 
         self._baseline_done = True
+        if self._gallery_refresh_pending:
+            self._gallery_refresh_pending = False
+            self._maybe_schedule_gallery_refresh(pending_unknown=True)
         await self._async_daily_prune()
 
         # Giữ bộ nhớ dedup có giới hạn (dài hơn cửa sổ history).
@@ -525,6 +630,20 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ATTR_RECOGNIZED: False,
             }
 
+        event_key = (
+            latest.get(ATTR_START_TIME),
+            latest.get(ATTR_END_TIME),
+            str(latest.get(ATTR_FACE_ID)),
+        )
+        if event_key != self._current_event_key:
+            self._current_event_key = event_key
+            if event_key != self._expired_event_key:
+                self._expired_event_key = None
+            self._schedule_face_expiry()
+        if event_key == self._expired_event_key and self.data:
+            # Already expired: do not resurrect the same event just
+            # because it is still inside the search window.
+            return self.data
         return latest
 
     @staticmethod
@@ -548,8 +667,18 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             return datetime.now(timezone.utc).isoformat()
         return datetime.fromtimestamp(timestamp, tz=timezone.utc).isoformat()
 
-    async def _record_unknown_face(self, face_id: str) -> None:
-        """Persist an unknown Face ID for later classification."""
+    def _schedule_unknown_save(self) -> None:
+        """Persist unknown faces without blocking event firing."""
+        self._unknown_store.async_delay_save(
+            lambda: {
+                face_id: dict(value)
+                for face_id, value in self._unknown_faces.items()
+            },
+            10,
+        )
+
+    def _record_unknown_face(self, face_id: str) -> None:
+        """Track an unknown Face ID in memory; disk write is delayed."""
         now = datetime.now(timezone.utc).isoformat()
         item = self._unknown_faces.get(face_id)
         if item is None:
@@ -559,26 +688,140 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "count": 1,
             }
             self._cap_unknown()
-            await self._unknown_store.async_save(self._unknown_faces)
+        else:
+            item["last_seen"] = now
+            item["count"] = int(item.get("count", 0)) + 1
+        self._schedule_unknown_save()
+        if self.sync_gallery_names:
+            # A name may already exist in the camera gallery.
+            self._gallery_refresh_pending = True
+
+    # ------------------------------------------ trigger / expiry / gallery
+    def _register_trigger_listener(self) -> None:
+        """Watch the optional person/motion entity for burst polling."""
+        if self._registered_trigger_entity == self.trigger_entity:
             return
+        self._cancel_trigger_listener()
+        self._registered_trigger_entity = self.trigger_entity
+        if not self.trigger_entity:
+            return
+        self._trigger_unsub = async_track_state_change_event(
+            self.hass, [self.trigger_entity], self._handle_trigger_event
+        )
+        _LOGGER.debug(
+            "Burst-poll trigger entity: %s", self.trigger_entity
+        )
 
-        item["last_seen"] = now
-        item["count"] = int(item.get("count", 0)) + 1
+    def _cancel_trigger_listener(self) -> None:
+        if self._trigger_unsub is not None:
+            self._trigger_unsub()
+            self._trigger_unsub = None
+        self._registered_trigger_entity = ""
+        self._cancel_burst()
 
-        # Avoid writing storage on every polling cycle.
-        last_saved = item.get("last_saved")
-        try:
-            should_save = (
-                last_saved is None
-                or datetime.fromisoformat(last_saved)
-                < datetime.now(timezone.utc) - timedelta(seconds=60)
+    @callback
+    def _handle_trigger_event(self, event: Any) -> None:
+        new_state = event.data.get("new_state")
+        if new_state is not None and new_state.state == "on":
+            self._schedule_burst()
+
+    def _cancel_burst(self) -> None:
+        for unsub in self._burst_unsubs:
+            unsub()
+        self._burst_unsubs = []
+
+    def _schedule_burst(self) -> None:
+        """Poll at ~0/2/5/10s after a person trigger (coalesced)."""
+        self._cancel_burst()
+        self.hass.async_create_task(self.async_request_refresh())
+        for delay in (2, 5, 10):
+            self._burst_unsubs.append(
+                async_call_later(self.hass, delay, self._burst_refresh)
             )
-        except (TypeError, ValueError):
-            should_save = True
 
-        if should_save:
-            item["last_saved"] = now
-            await self._unknown_store.async_save(self._unknown_faces)
+    @callback
+    def _burst_refresh(self, _now: datetime | None = None) -> None:
+        self.hass.async_create_task(self.async_request_refresh())
+
+    def _cancel_face_expiry(self) -> None:
+        if self._expiry_unsub is not None:
+            self._expiry_unsub()
+            self._expiry_unsub = None
+
+    def _schedule_face_expiry(self) -> None:
+        self._cancel_face_expiry()
+        if self.face_clear_seconds > 0:
+            self._expiry_unsub = async_call_later(
+                self.hass, self.face_clear_seconds, self._expire_face
+            )
+
+    @callback
+    def _expire_face(self, _now: datetime | None = None) -> None:
+        self._expiry_unsub = None
+        if not self.data or not self.data.get(ATTR_FACE_ID):
+            return
+        self._expired_event_key = self._current_event_key
+        # Keep event_time/start/end so Last Seen survives the clear.
+        self.async_set_updated_data(
+            {
+                **self.data,
+                ATTR_FACE_ID: None,
+                ATTR_NAME: DEFAULT_FACE_NAME,
+                ATTR_RECOGNIZED: False,
+                ATTR_EVENT_FACE_IDS: [],
+            }
+        )
+
+    def _maybe_schedule_gallery_refresh(
+        self, pending_unknown: bool = False
+    ) -> None:
+        if not self.sync_gallery_names or self._gallery_task is not None:
+            return
+        min_gap = 60 if pending_unknown else 3600
+        if (
+            self._gallery_last_refresh
+            and time.monotonic() - self._gallery_last_refresh < min_gap
+        ):
+            return
+        self._gallery_task = self.hass.async_create_task(
+            self._async_refresh_gallery()
+        )
+
+    async def _async_refresh_gallery(self) -> None:
+        """Sync gallery names; failures keep the previous names."""
+        try:
+            names = await self.api.async_search_faces_info()
+        except Exception as exc:  # noqa: BLE001 - experimental, non-fatal
+            _LOGGER.warning(
+                "Gallery name sync failed (%s); keeping previous names",
+                type(exc).__name__,
+            )
+            # Back off instead of retrying on every poll.
+            self._gallery_last_refresh = time.monotonic()
+            return
+        finally:
+            self._gallery_task = None
+        self._gallery_last_refresh = time.monotonic()
+        if not names and self._gallery_names:
+            _LOGGER.warning(
+                "Gallery name sync returned no names; keeping previous names"
+            )
+            return
+        if names == self._gallery_names:
+            return
+        self._gallery_names = names
+        _LOGGER.info("Synced %d gallery face name(s)", len(names))
+        removed = [
+            face_id
+            for face_id in self._unknown_faces
+            if face_id in names
+        ]
+        for face_id in removed:
+            self._unknown_faces.pop(face_id, None)
+        if removed:
+            self._schedule_unknown_save()
+        self.async_face_map_updated()
+        self.async_update_listeners()
 
     # ------------------------------------------------ stranger / events
     @callback
@@ -625,17 +868,22 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
     def async_cancel_timers(self) -> None:
         self._cancel_stranger_timer()
         self.stranger_active = False
+        self._cancel_face_expiry()
+        self._cancel_trigger_listener()
+        if self._gallery_task is not None:
+            self._gallery_task.cancel()
+            self._gallery_task = None
 
     @property
     def unknown_today(self) -> int:
         """Số lần người lạ xuất hiện hôm nay (giờ địa phương)."""
-        known = set(self.faces)
+        known = set(self.faces) | set(self._gallery_names)
         bucket = self.history.days.get(dt_util.now().date().isoformat(), {})
         return sum(n for fid, n in bucket.items() if fid not in known)
 
     @property
     def last_unknown_seen(self) -> datetime | None:
-        known = set(self.faces)
+        known = set(self.faces) | set(self._gallery_names)
         latest = max(
             (v for fid, v in self.history.last_seen.items() if fid not in known),
             default=None,
@@ -753,12 +1001,18 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
     def get_day(self, day: date) -> dict[str, Any]:
         """Ai xuất hiện lúc nào trong `day` (giờ địa phương của HA)."""
         return self.history.day_view(
-            self.faces, day, dt_util.get_default_time_zone()
+            {**self._gallery_names, **self.faces},
+            day,
+            dt_util.get_default_time_zone(),
         )
 
     def get_stats(self, range_days: int) -> dict[str, Any]:
         """Thống kê; tên và phân loại người quen/lạ tính theo danh sách hiện tại."""
-        return self.history.stats(self.faces, dt_util.now().date(), range_days)
+        return self.history.stats(
+            {**self._gallery_names, **self.faces},
+            dt_util.now().date(),
+            range_days,
+        )
 
     async def async_face_map_changed(self) -> None:
         """Đồng bộ danh sách người lạ với danh sách người quen và refresh state.
@@ -766,9 +1020,9 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         - ID mới được đặt tên: bỏ khỏi danh sách người lạ.
         - Người quen bị xoá: ID quay lại danh sách người lạ cùng số liệu cũ.
         """
-        known_ids = set(self.faces)
-        removed = self._known_snapshot - known_ids
-        self._known_snapshot = known_ids
+        known_ids = set(self.faces) | set(self._gallery_names)
+        removed = self._known_snapshot - set(self.faces)
+        self._known_snapshot = set(self.faces)
         changed = False
         for face_id in list(self._unknown_faces):
             if face_id in known_ids:
@@ -829,6 +1083,33 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             MIN_MAX_UNKNOWN_FACES,
             MAX_MAX_UNKNOWN_FACES,
         )
+        self.trigger_entity = str(
+            options.get(CONF_TRIGGER_ENTITY, DEFAULT_TRIGGER_ENTITY) or ""
+        ).strip()
+        self._register_trigger_listener()
+        self.face_clear_seconds = _clamp(
+            options.get(CONF_FACE_CLEAR_SECONDS),
+            DEFAULT_FACE_CLEAR_SECONDS,
+            0,
+            MAX_FACE_CLEAR_SECONDS,
+        )
+        if self.face_clear_seconds > 0:
+            if self.data and self.data.get(ATTR_FACE_ID):
+                self._schedule_face_expiry()
+        else:
+            self._cancel_face_expiry()
+            self._expired_event_key = None
+        sync_gallery = bool(
+            options.get(CONF_SYNC_GALLERY_NAMES, DEFAULT_SYNC_GALLERY_NAMES)
+        )
+        if sync_gallery and not self.sync_gallery_names:
+            self._gallery_last_refresh = 0.0
+        self.sync_gallery_names = sync_gallery
+        if not sync_gallery and self._gallery_names:
+            self._gallery_names = {}
+            self.async_face_map_updated()
+        elif sync_gallery:
+            self._maybe_schedule_gallery_refresh(pending_unknown=True)
 
         # Áp dụng giới hạn mới ngay, không cần chờ qua ngày.
         if self._prune_all():

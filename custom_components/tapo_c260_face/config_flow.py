@@ -21,6 +21,7 @@ from .api import (
 from .const import (
     CONF_CLOUD_PASSWORD,
     CONF_DEDUP_SECONDS,
+    CONF_FACE_CLEAR_SECONDS,
     CONF_FACES,
     CONF_HISTORY_SECONDS,
     CONF_HOST,
@@ -30,16 +31,21 @@ from .const import (
     CONF_SHOW_SIDEBAR,
     CONF_SIDEBAR_TITLE,
     CONF_STRANGER_CLEAR_SECONDS,
+    CONF_SYNC_GALLERY_NAMES,
+    CONF_TRIGGER_ENTITY,
     CONF_USERNAME,
     DEFAULT_DEDUP_SECONDS,
+    DEFAULT_FACE_CLEAR_SECONDS,
     DEFAULT_HISTORY_SECONDS,
     DEFAULT_MAX_UNKNOWN_FACES,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_RETENTION_DAYS,
     DEFAULT_SHOW_SIDEBAR,
-    DEFAULT_SIDEBAR_TITLE,
     DEFAULT_STRANGER_CLEAR_SECONDS,
+    DEFAULT_SYNC_GALLERY_NAMES,
+    DEFAULT_TRIGGER_ENTITY,
     DOMAIN,
+    MAX_FACE_CLEAR_SECONDS,
     MAX_SIDEBAR_TITLE_LEN,
     MAX_MAX_UNKNOWN_FACES,
     MAX_RETENTION_DAYS,
@@ -102,6 +108,9 @@ class TapoC260ConfigFlow(
                         CONF_STRANGER_CLEAR_SECONDS: DEFAULT_STRANGER_CLEAR_SECONDS,
                         CONF_RETENTION_DAYS: DEFAULT_RETENTION_DAYS,
                         CONF_MAX_UNKNOWN_FACES: DEFAULT_MAX_UNKNOWN_FACES,
+                        CONF_TRIGGER_ENTITY: DEFAULT_TRIGGER_ENTITY,
+                        CONF_FACE_CLEAR_SECONDS: DEFAULT_FACE_CLEAR_SECONDS,
+                        CONF_SYNC_GALLERY_NAMES: DEFAULT_SYNC_GALLERY_NAMES,
                         CONF_FACES: {},
                     },
                 )
@@ -440,6 +449,9 @@ class TapoC260OptionsFlow(OptionsFlow):
                     CONF_HISTORY_SECONDS: int(user_input[CONF_HISTORY_SECONDS]),
                     CONF_DEDUP_SECONDS: int(user_input[CONF_DEDUP_SECONDS]),
                     CONF_STRANGER_CLEAR_SECONDS: int(user_input[CONF_STRANGER_CLEAR_SECONDS]),
+                    CONF_TRIGGER_ENTITY: str(user_input.get(CONF_TRIGGER_ENTITY) or "").strip(),
+                    CONF_FACE_CLEAR_SECONDS: int(user_input.get(CONF_FACE_CLEAR_SECONDS, DEFAULT_FACE_CLEAR_SECONDS)),
+                    CONF_SYNC_GALLERY_NAMES: bool(user_input.get(CONF_SYNC_GALLERY_NAMES, DEFAULT_SYNC_GALLERY_NAMES)),
                 },
             )
         return self.async_show_form(
@@ -449,6 +461,18 @@ class TapoC260OptionsFlow(OptionsFlow):
                 vol.Required(CONF_HISTORY_SECONDS, default=current.get(CONF_HISTORY_SECONDS, DEFAULT_HISTORY_SECONDS)): vol.All(vol.Coerce(int), vol.Range(min=30, max=3600)),
                 vol.Required(CONF_DEDUP_SECONDS, default=current.get(CONF_DEDUP_SECONDS, DEFAULT_DEDUP_SECONDS)): vol.All(vol.Coerce(int), vol.Range(min=0, max=3600)),
                 vol.Required(CONF_STRANGER_CLEAR_SECONDS, default=current.get(CONF_STRANGER_CLEAR_SECONDS, DEFAULT_STRANGER_CLEAR_SECONDS)): vol.All(vol.Coerce(int), vol.Range(min=MIN_STRANGER_CLEAR_SECONDS, max=MAX_STRANGER_CLEAR_SECONDS)),
+                vol.Optional(
+                    CONF_TRIGGER_ENTITY,
+                    description={
+                        "suggested_value": current.get(
+                            CONF_TRIGGER_ENTITY, DEFAULT_TRIGGER_ENTITY
+                        )
+                    },
+                ): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="binary_sensor")
+                ),
+                vol.Required(CONF_FACE_CLEAR_SECONDS, default=current.get(CONF_FACE_CLEAR_SECONDS, DEFAULT_FACE_CLEAR_SECONDS)): vol.All(vol.Coerce(int), vol.Range(min=0, max=MAX_FACE_CLEAR_SECONDS)),
+                vol.Required(CONF_SYNC_GALLERY_NAMES, default=current.get(CONF_SYNC_GALLERY_NAMES, DEFAULT_SYNC_GALLERY_NAMES)): selector.BooleanSelector(),
             }),
         )
 
