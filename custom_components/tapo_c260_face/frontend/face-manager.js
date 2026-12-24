@@ -73,6 +73,24 @@ const I18N = {
     "sSidebarHint": "Tắt vẫn vào được qua /tapo_c260_face.",
     "sTitle": "Tên ở sidebar",
     "sTitleHint": "Để trống = \"Tapo C260 Face Manager\" (tối đa 40 ký tự). Nhiều camera: dùng tên của camera đầu tiên đang bật sidebar.",
+    "sExperimental": "Thử nghiệm",
+    "sSyncGallery": "Đồng bộ tên từ gallery của camera",
+    "sSyncGalleryHint": "Đọc tên đã đặt trong app Tapo. Tên hiện ở tab Người quen để so sánh; tên đặt tay vẫn thắng.",
+    "sFaceClear": "Xoá khuôn mặt hiện tại sau (giây)",
+    "sFaceClearHint": "0 = không xoá. Last Seen vẫn được giữ.",
+    "sTrigger": "Entity kích hoạt burst-poll",
+    "sTriggerHint": "binary_sensor người/chuyển động có sẵn (vd Tapo-Control). Để trống = tắt.",
+    "gTitle": "Tên từ gallery camera (thử nghiệm)",
+    "gHint": "Tên đọc từ camera cạnh tên đặt tay để so sánh trong giai đoạn thử nghiệm. Tên đặt tay luôn thắng.",
+    "colGalleryName": "Tên gallery (camera)",
+    "colManualName": "Tên đặt tay",
+    "colStatus": "Trạng thái",
+    "gMatch": "Khớp",
+    "gDifferent": "Khác tên",
+    "gUnmapped": "Chưa map tay",
+    "gSaveManual": "Lưu thành tên chính",
+    "gOffHint": "Đồng bộ tên gallery đang tắt. Bật ở tab Cài đặt → Thử nghiệm để xem tên camera đang giữ.",
+    "gEmptyHint": "Đã bật đồng bộ nhưng chưa lấy được tên nào từ camera. Đợi lần poll tới hoặc kiểm tra log HA (searchFacesInfo).",
     "sSave": "Lưu cài đặt",
     "sReset": "Hoàn tác",
     "sIntErr": "Các ô số phải là số nguyên.",
@@ -198,6 +216,24 @@ const I18N = {
     "sSidebarHint": "When off, it is still reachable at /tapo_c260_face.",
     "sTitle": "Sidebar name",
     "sTitleHint": "Leave empty for \"Tapo C260 Face Manager\" (max 40 characters). With several cameras the first one with the sidebar enabled wins.",
+    "sExperimental": "Experimental",
+    "sSyncGallery": "Sync names from camera gallery",
+    "sSyncGalleryHint": "Reads names set in the Tapo app. Names are listed in the Known tab for comparison; manual names still win.",
+    "sFaceClear": "Clear current face after (seconds)",
+    "sFaceClearHint": "0 = never clear. Last Seen is kept.",
+    "sTrigger": "Burst-poll trigger entity",
+    "sTriggerHint": "An existing person/motion binary_sensor (e.g. Tapo-Control). Empty = off.",
+    "gTitle": "Names from the camera gallery (experimental)",
+    "gHint": "Camera names next to your manual names for comparison during the trial. Manual names always win.",
+    "colGalleryName": "Gallery name (camera)",
+    "colManualName": "Manual name",
+    "colStatus": "Status",
+    "gMatch": "Match",
+    "gDifferent": "Different name",
+    "gUnmapped": "Not mapped yet",
+    "gSaveManual": "Save as manual name",
+    "gOffHint": "Gallery name sync is off. Enable it in Settings → Experimental to see the names the camera holds.",
+    "gEmptyHint": "Sync is on but no names have been read from the camera yet. Wait for the next poll or check the HA log (searchFacesInfo).",
     "sSave": "Save settings",
     "sReset": "Revert",
     "sIntErr": "Numeric fields must be whole numbers.",
@@ -584,6 +620,12 @@ class TapoC260FaceManager extends HTMLElement {
         .srow small { display:block; color:var(--secondary-text-color); }
         .srow input[type=number], .srow input[type=text] { width:100%; }
         .ok-msg { color:var(--success-color,#43a047); margin-left:8px; }
+        .gallery { border-top:1px solid var(--divider-color); }
+        .gallery h3 { font-size:15px; font-weight:500; margin:16px 16px 4px; }
+        .gallery .sub2 { color:var(--secondary-text-color); font-size:13px; margin:0 16px 8px; }
+        tr.diff td { background:color-mix(in srgb, var(--warning-color,#ffa000) 14%, transparent); }
+        .badge.diff { background:var(--warning-color,#ffa000); color:#000; }
+        .badge.match { background:var(--success-color,#43a047); color:#fff; }
         @media(max-width:800px) { .mini{grid-template-columns:repeat(2,1fr);} .wrap{padding:14px;} .cards{grid-template-columns:repeat(2,1fr);} .form{grid-template-columns:1fr;} table,thead,tbody,tr,th,td{display:block;} thead{display:none;} tr{padding:10px 14px;border-bottom:1px solid var(--divider-color);} td{border:0;padding:5px 0;} .actions{justify-content:flex-start;} }
       </style>
       <div class="wrap">
@@ -646,7 +688,7 @@ class TapoC260FaceManager extends HTMLElement {
           <button class="tab ${this._tab === "stats" ? "active" : ""}" data-tab="stats">${this._t("tabStats")}</button>
           <button class="tab ${this._tab === "settings" ? "active" : ""}" data-tab="settings">${this._t("tabSettings")}</button>
         </div>
-        ${this._tab === "known" ? this._renderKnown(known)
+        ${this._tab === "known" ? this._renderKnown(known, entry)
           : this._tab === "unknown" ? this._renderUnknown(unknown, entry)
           : this._tab === "day" ? this._renderDay()
           : this._tab === "settings" ? this._renderSettings(entry)
@@ -739,6 +781,9 @@ class TapoC260FaceManager extends HTMLElement {
       dedup_seconds: entry.dedup_seconds, stranger_clear_seconds: entry.stranger_clear_seconds,
       retention_days: entry.retention_days, max_unknown_faces: entry.max_unknown_faces,
       show_sidebar: !!entry.show_sidebar, sidebar_title: entry.sidebar_title || "",
+      sync_gallery_names: !!entry.sync_gallery_names,
+      face_clear_seconds: entry.face_clear_seconds ?? 0,
+      trigger_entity: entry.trigger_entity || "",
     };
   }
 
@@ -758,6 +803,14 @@ class TapoC260FaceManager extends HTMLElement {
         ${num("retention_days", this._t("sRetention"), this._t("sRetentionHint"), 1, 365)}
         ${num("max_unknown_faces", this._t("sMaxUnknown"), this._t("sMaxUnknownHint"), 10, 1000)}
       </fieldset>
+      <fieldset><legend>${this._t("sExperimental")}</legend>
+        <div class="srow"><label for="set-sync_gallery_names">${this._t("sSyncGallery")}<small>${this._t("sSyncGalleryHint")}</small></label>
+          <input type="checkbox" id="set-sync_gallery_names" data-set="sync_gallery_names" ${v.sync_gallery_names ? "checked" : ""}></div>
+        ${num("face_clear_seconds", this._t("sFaceClear"), this._t("sFaceClearHint"), 0, 3600)}
+        <div class="srow"><label for="set-trigger_entity">${this._t("sTrigger")}<small>${this._t("sTriggerHint")}</small></label>
+          <input type="text" id="set-trigger_entity" data-set="trigger_entity" list="trigger-entities" autocomplete="off" spellcheck="false" placeholder="binary_sensor.…" value="${this._esc(v.trigger_entity)}">
+          <datalist id="trigger-entities">${this._triggerOptions()}</datalist></div>
+      </fieldset>
       <fieldset><legend>${this._t("sDisplay")}</legend>
         <div class="srow"><label for="set-show_sidebar">${this._t("sSidebar")}<small>${this._t("sSidebarHint")}</small></label>
           <input type="checkbox" id="set-show_sidebar" data-set="show_sidebar" ${v.show_sidebar ? "checked" : ""}></div>
@@ -772,18 +825,29 @@ class TapoC260FaceManager extends HTMLElement {
     </div>`;
   }
 
+  _triggerOptions() {
+    const states = this._hass?.states || {};
+    return Object.keys(states)
+      .filter(id => id.startsWith("binary_sensor."))
+      .sort()
+      .map(id => `<option value="${this._esc(id)}">${this._esc(states[id]?.attributes?.friendly_name || id)}</option>`)
+      .join("");
+  }
+
   async _saveSettings() {
     if (this._saving) return;
     const entry = this._entry();
     if (!entry) return;
     const v = this._draft || this._settingsOf(entry);
     const msg = { type: "tapo_c260_face/save_settings", entry_id: this._entryId };
-    for (const key of ["poll_interval", "history_seconds", "dedup_seconds", "stranger_clear_seconds", "retention_days", "max_unknown_faces"]) {
+    for (const key of ["poll_interval", "history_seconds", "dedup_seconds", "stranger_clear_seconds", "retention_days", "max_unknown_faces", "face_clear_seconds"]) {
       const n = v[key] === "" || v[key] == null ? NaN : Number(v[key]);
       if (!Number.isInteger(n)) { this._error = this._t("sIntErr"); this._render(); return; }
       msg[key] = n;
     }
     msg.show_sidebar = !!v.show_sidebar;
+    msg.sync_gallery_names = !!v.sync_gallery_names;
+    msg.trigger_entity = String(v.trigger_entity || "").trim();
     msg.sidebar_title = String(v.sidebar_title || "").trim();
     this._saving = true;
     try {
@@ -801,7 +865,7 @@ class TapoC260FaceManager extends HTMLElement {
     this._render();
   }
 
-  _renderKnown(faces) {
+  _renderKnown(faces, entry) {
     const editing = this._editing;
     return `
       ${editing ? this._renderForm(editing) : ""}
@@ -817,7 +881,58 @@ class TapoC260FaceManager extends HTMLElement {
               </div></td>
             </tr>`).join("")}
         </tbody></table>` : `<div class="empty">${this._t("noKnown")}</div>`}
+      ${this._renderGallery(entry)}
     `;
+  }
+
+  _renderGallery(entry) {
+    const rows = entry?.gallery_faces || [];
+    let body;
+    if (!entry?.sync_gallery_names) {
+      body = `<div class="empty">${this._t("gOffHint")}</div>`;
+    } else if (!rows.length) {
+      body = `<div class="empty">${this._t("gEmptyHint")}</div>`;
+    } else {
+      const statusLabel = { match: "gMatch", different: "gDifferent", unmapped: "gUnmapped" };
+      body = `<table><thead><tr><th>${this._t("colFaceId")}</th><th>${this._t("colGalleryName")}</th><th>${this._t("colManualName")}</th><th>${this._t("colStatus")}</th><th></th></tr></thead><tbody>
+        ${rows.map(row => `
+          <tr class="${row.status === "different" ? "diff" : ""}">
+            <td class="id">${this._esc(row.face_id)}</td>
+            <td>${this._esc(row.name)}</td>
+            <td>${row.manual_name ? this._esc(row.manual_name) : "—"}</td>
+            <td><span class="badge ${row.status === "different" ? "diff" : row.status === "match" ? "match" : ""}">${this._t(statusLabel[row.status] || "gUnmapped")}</span></td>
+            <td><div class="actions">${row.status !== "match" ? `<button class="secondary gallery-save" data-id="${this._esc(row.face_id)}">${this._t("gSaveManual")}</button>` : ""}</div></td>
+          </tr>`).join("")}
+      </tbody></table>`;
+    }
+    return `<div class="gallery">
+      <h3>${this._t("gTitle")}${rows.length ? ` (${rows.length})` : ""}</h3>
+      <div class="sub2">${this._t("gHint")}</div>
+      ${body}
+    </div>`;
+  }
+
+  async _saveGalleryFace(faceId) {
+    if (this._saving) return;
+    const row = (this._entry()?.gallery_faces || []).find(f => f.face_id === faceId);
+    if (!row || !row.name) return;
+    this._saving = true;
+    try {
+      await this._ws({
+        type: "tapo_c260_face/save_face",
+        entry_id: this._entryId,
+        face_id: row.face_id,
+        name: row.name,
+        old_face_id: row.face_id
+      });
+      this._error = "";
+      this._saving = false;
+      await this._load(true);
+    } catch (err) {
+      this._saving = false;
+      this._error = err?.message || String(err);
+      this._render();
+    }
   }
 
   _renderUnknown(faces, entry) {
@@ -1037,6 +1152,8 @@ class TapoC260FaceManager extends HTMLElement {
         this._editing = { ...face, old_face_id: face.face_id };
         this._render("face-name");
       }
+    } else if (btn.classList.contains("gallery-save")) {
+      this._saveGalleryFace(btn.dataset.id);
     } else if (btn.classList.contains("delete")) {
       this._deleteFace(btn.dataset.id);
     } else if (btn.classList.contains("add-unknown")) {

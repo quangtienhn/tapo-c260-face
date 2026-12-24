@@ -159,11 +159,11 @@ Everything stays local. Camera credentials are stored in the Home Assistant conf
 
 ## Experimental options (0.2.0, all off by default)
 
-Configure → Polling / Dedup. These are **untested on real C260 hardware**; enable one at a time and watch the health sensors:
+Configure → Polling / Dedup, or Face Manager → Settings → Experimental. These are **untested on real C260 hardware**; enable one at a time and watch the health sensors:
 
 - **Burst-poll trigger entity** — pick an existing person/motion `binary_sensor` (e.g. from Tapo-Control/ONVIF). When it turns on, the integration polls immediately and again after ~2/5/10 seconds instead of waiting for the regular interval. No extra ONVIF subscription is opened.
 - **Clear current face after (seconds)** — `0` (default) keeps the last face forever. When > 0, `Face Name`/`Face ID`/`Face Recognized` clear after that many seconds without a newer face event (`Last Seen` is kept).
-- **Sync names from camera gallery** — reads names set in the Tapo app via `searchFacesInfo` (hourly, and when a new unknown Face ID appears). Manual Face ID → name mappings always win over gallery names; people tagged as strangers in the gallery stay unnamed.
+- **Sync names from camera gallery** — reads names set in the Tapo app via `searchFacesInfo` (hourly, and when a new unknown Face ID appears). Manual Face ID → name mappings always win over gallery names; people tagged as strangers in the gallery stay unnamed. Synced names are listed in Face Manager → Known → *Names from the camera gallery (experimental)* next to your manual names (match / different / not mapped yet), with a button to save a gallery name as the manual name — made for comparing during the trial.
 
 ## Known limitations
 

@@ -159,11 +159,11 @@ Mọi thứ nằm cục bộ. Thông tin đăng nhập camera lưu trong config 
 
 ## Tuỳ chọn thử nghiệm (0.2.0, mặc định tắt hết)
 
-Configure → Polling / Dedup. Các tuỳ chọn này **chưa kiểm chứng trên C260 thật**; bật từng cái một và theo dõi sensor sức khoẻ:
+Configure → Polling / Dedup, hoặc Face Manager → Cài đặt → Thử nghiệm. Các tuỳ chọn này **chưa kiểm chứng trên C260 thật**; bật từng cái một và theo dõi sensor sức khoẻ:
 
 - **Entity kích hoạt burst-poll** — chọn một `binary_sensor` người/chuyển động có sẵn (ví dụ từ Tapo-Control/ONVIF). Khi nó bật, integration poll ngay và poll lại sau ~2/5/10 giây thay vì chờ chu kỳ thường. Không mở thêm subscription ONVIF nào.
 - **Xoá khuôn mặt hiện tại sau (giây)** — `0` (mặc định) giữ khuôn mặt cuối cùng vô thời hạn. Khi > 0, `Face Name`/`Face ID`/`Face Recognized` tự xoá sau ngần đó giây không có event mới (`Last Seen` vẫn giữ).
-- **Đồng bộ tên từ gallery của camera** — đọc tên đã đặt trong app Tapo qua `searchFacesInfo` (mỗi giờ, và khi xuất hiện Face ID lạ mới). Ánh xạ Face ID → tên đặt tay luôn thắng tên gallery; người bị gắn thẻ stranger trong gallery vẫn là người lạ.
+- **Đồng bộ tên từ gallery của camera** — đọc tên đã đặt trong app Tapo qua `searchFacesInfo` (mỗi giờ, và khi xuất hiện Face ID lạ mới). Ánh xạ Face ID → tên đặt tay luôn thắng tên gallery; người bị gắn thẻ stranger trong gallery vẫn là người lạ. Tên đã đồng bộ hiện ở Face Manager → Người quen → *Tên từ gallery camera (thử nghiệm)* cạnh tên đặt tay (khớp / khác tên / chưa map tay), kèm nút lưu tên gallery thành tên chính — để dễ so sánh trong giai đoạn thử nghiệm.
 
 ## Giới hạn đã biết
 

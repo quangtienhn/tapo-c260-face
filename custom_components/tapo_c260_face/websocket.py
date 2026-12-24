@@ -40,6 +40,7 @@ from .const import (
     DEFAULT_SYNC_GALLERY_NAMES,
     DEFAULT_TRIGGER_ENTITY,
     DOMAIN,
+    MAX_FACE_CLEAR_SECONDS,
     MAX_MAX_UNKNOWN_FACES,
     MAX_SIDEBAR_TITLE_LEN,
     MAX_RETENTION_DAYS,
@@ -50,6 +51,7 @@ from .const import (
 )
 from .coordinator import async_load_history, history_store
 from .panel import async_sync_panel
+from .protocol import gallery_comparison, merge_optional_settings
 
 WS_GET_DATA = f"{DOMAIN}/get_data"
 WS_SAVE_FACE = f"{DOMAIN}/save_face"
@@ -181,12 +183,12 @@ def _serialize_entry(entry: ConfigEntry) -> dict[str, Any]:
         "sync_gallery_names": bool(
             entry.options.get(CONF_SYNC_GALLERY_NAMES, DEFAULT_SYNC_GALLERY_NAMES)
         ),
-        "gallery_faces": [
-            {"face_id": str(face_id), "name": str(name)}
-            for face_id, name in sorted(
-                (coordinator.gallery_faces if coordinator is not None else {}).items()
-            )
-        ],
+        # Gallery names are shown in the panel next to the manual map so
+        # the trial can be compared row by row (match/different/unmapped).
+        "gallery_faces": gallery_comparison(
+            coordinator.gallery_faces if coordinator is not None else {},
+            faces,
+        ),
         "show_sidebar": bool(entry.options.get(CONF_SHOW_SIDEBAR, DEFAULT_SHOW_SIDEBAR)),
         "sidebar_title": str(entry.options.get(CONF_SIDEBAR_TITLE) or ""),
         "health": health,
@@ -451,6 +453,13 @@ async def websocket_get_day(
         vol.Optional(CONF_SIDEBAR_TITLE, default=""): vol.All(
             str, vol.Length(max=MAX_SIDEBAR_TITLE_LEN)
         ),
+        # Experimental keys are optional for backward compatibility:
+        # absent means "keep the current option value".
+        vol.Optional(CONF_SYNC_GALLERY_NAMES): bool,
+        vol.Optional(CONF_FACE_CLEAR_SECONDS): vol.All(
+            int, vol.Range(min=0, max=MAX_FACE_CLEAR_SECONDS)
+        ),
+        vol.Optional(CONF_TRIGGER_ENTITY): str,
     }
 )
 @websocket_api.require_admin
@@ -469,6 +478,11 @@ async def websocket_save_settings(
     options = dict(entry.options)
     for key in _SETTING_KEYS:
         options[key] = msg[key].strip() if key == CONF_SIDEBAR_TITLE else msg[key]
+    try:
+        options = merge_optional_settings(options, msg, MAX_FACE_CLEAR_SECONDS)
+    except ValueError as exc:
+        connection.send_error(msg["id"], "invalid_settings", str(exc))
+        return
     # Listener của entry (async_update_options) sẽ áp dụng ngay vào coordinator.
     hass.config_entries.async_update_entry(entry, options=options)
     # Đồng bộ sidebar NGAY tại đây (không phụ thuộc update listener, vốn chỉ chạy

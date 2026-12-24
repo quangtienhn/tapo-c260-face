@@ -200,3 +200,64 @@ def parse_gallery_faces(value: Any) -> dict[str, str]:
 
     visit(value)
     return faces
+
+
+_ENTITY_ID_RE = re.compile(r"^binary_sensor\.[a-z0-9_]+$")
+
+
+def gallery_comparison(
+    gallery_faces: dict[str, str], manual_faces: dict[str, str]
+) -> list[dict[str, Any]]:
+    """Rows comparing camera-gallery names with manual Face ID mappings.
+
+    Status is ``match`` (same name), ``different`` (manual name exists but
+    differs) or ``unmapped`` (no manual name yet). Sorted by Face ID so the
+    panel list is stable between refreshes.
+    """
+    rows = []
+    for face_id in sorted(gallery_faces, key=lambda value: (len(value), value)):
+        gallery_name = str(gallery_faces[face_id])
+        manual_name = manual_faces.get(face_id)
+        if manual_name is None:
+            status = "unmapped"
+        elif str(manual_name) == gallery_name:
+            status = "match"
+        else:
+            status = "different"
+        rows.append(
+            {
+                "face_id": str(face_id),
+                "name": gallery_name,
+                "manual_name": None if manual_name is None else str(manual_name),
+                "status": status,
+            }
+        )
+    return rows
+
+
+def merge_optional_settings(
+    options: dict[str, Any], msg: dict[str, Any], max_face_clear_seconds: int
+) -> dict[str, Any]:
+    """Apply optional experimental settings; absent keys keep current values.
+
+    Raises ValueError on invalid values so the websocket layer can report
+    them instead of silently storing garbage.
+    """
+    merged = dict(options)
+    if "sync_gallery_names" in msg:
+        if not isinstance(msg["sync_gallery_names"], bool):
+            raise ValueError("sync_gallery_names must be a boolean")
+        merged["sync_gallery_names"] = msg["sync_gallery_names"]
+    if "face_clear_seconds" in msg:
+        value = msg["face_clear_seconds"]
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError("face_clear_seconds must be an integer")
+        if not 0 <= value <= max_face_clear_seconds:
+            raise ValueError("face_clear_seconds out of range")
+        merged["face_clear_seconds"] = value
+    if "trigger_entity" in msg:
+        value = str(msg["trigger_entity"] or "").strip()
+        if value and not _ENTITY_ID_RE.match(value):
+            raise ValueError("trigger_entity must be a binary_sensor entity_id")
+        merged["trigger_entity"] = value
+    return merged
