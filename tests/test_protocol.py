@@ -117,5 +117,49 @@ class GalleryTest(unittest.TestCase):
         self.assertEqual(protocol.parse_gallery_faces(None), {})
 
 
+class GalleryComparisonTest(unittest.TestCase):
+    def test_statuses(self):
+        rows = protocol.gallery_comparison(
+            {"10": "An", "2": "Binh", "3": "Chi"},
+            {"10": "An", "2": "Binh Nguyen"},
+        )
+        self.assertEqual(
+            [(r["face_id"], r["status"], r["manual_name"]) for r in rows],
+            [("2", "different", "Binh Nguyen"), ("3", "unmapped", None), ("10", "match", "An")],
+        )
+
+    def test_empty(self):
+        self.assertEqual(protocol.gallery_comparison({}, {"1": "An"}), [])
+
+
+class MergeOptionalSettingsTest(unittest.TestCase):
+    def test_absent_keys_keep_current(self):
+        options = {"sync_gallery_names": True, "face_clear_seconds": 60,
+                   "trigger_entity": "binary_sensor.person"}
+        self.assertEqual(protocol.merge_optional_settings(options, {}, 3600), options)
+
+    def test_apply_and_strip(self):
+        merged = protocol.merge_optional_settings(
+            {}, {"sync_gallery_names": True, "face_clear_seconds": 0,
+                 "trigger_entity": " binary_sensor.door "}, 3600)
+        self.assertEqual(merged, {"sync_gallery_names": True, "face_clear_seconds": 0,
+                                  "trigger_entity": "binary_sensor.door"})
+
+    def test_empty_trigger_clears(self):
+        merged = protocol.merge_optional_settings(
+            {"trigger_entity": "binary_sensor.person"}, {"trigger_entity": " "}, 3600)
+        self.assertEqual(merged["trigger_entity"], "")
+
+    def test_invalid_values_raise(self):
+        for msg in ({"sync_gallery_names": "yes"},
+                    {"face_clear_seconds": True},
+                    {"face_clear_seconds": 3601},
+                    {"face_clear_seconds": -1},
+                    {"trigger_entity": "sensor.person"},
+                    {"trigger_entity": "binary_sensor.Bad Name"}):
+            with self.assertRaises(ValueError):
+                protocol.merge_optional_settings({}, msg, 3600)
+
+
 if __name__ == "__main__":
     unittest.main()
