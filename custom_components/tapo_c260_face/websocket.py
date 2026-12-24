@@ -17,6 +17,7 @@ from .const import (
     ATTR_NAME,
     ATTR_RECOGNIZED,
     CONF_DEDUP_SECONDS,
+    CONF_FACE_CLEAR_SECONDS,
     CONF_FACES,
     CONF_HISTORY_SECONDS,
     CONF_MAX_UNKNOWN_FACES,
@@ -25,7 +26,10 @@ from .const import (
     CONF_SHOW_SIDEBAR,
     CONF_SIDEBAR_TITLE,
     CONF_STRANGER_CLEAR_SECONDS,
+    CONF_SYNC_GALLERY_NAMES,
+    CONF_TRIGGER_ENTITY,
     DEFAULT_DEDUP_SECONDS,
+    DEFAULT_FACE_CLEAR_SECONDS,
     DEFAULT_FACE_NAME,
     DEFAULT_HISTORY_SECONDS,
     DEFAULT_MAX_UNKNOWN_FACES,
@@ -33,6 +37,8 @@ from .const import (
     DEFAULT_RETENTION_DAYS,
     DEFAULT_SHOW_SIDEBAR,
     DEFAULT_STRANGER_CLEAR_SECONDS,
+    DEFAULT_SYNC_GALLERY_NAMES,
+    DEFAULT_TRIGGER_ENTITY,
     DOMAIN,
     MAX_MAX_UNKNOWN_FACES,
     MAX_SIDEBAR_TITLE_LEN,
@@ -166,6 +172,21 @@ def _serialize_entry(entry: ConfigEntry) -> dict[str, Any]:
         "retention_days": retention_days,
         "max_unknown_faces": max_unknown_faces,
         "stranger_clear_seconds": stranger_clear_seconds,
+        "trigger_entity": str(
+            entry.options.get(CONF_TRIGGER_ENTITY, DEFAULT_TRIGGER_ENTITY) or ""
+        ),
+        "face_clear_seconds": int(
+            entry.options.get(CONF_FACE_CLEAR_SECONDS, DEFAULT_FACE_CLEAR_SECONDS)
+        ),
+        "sync_gallery_names": bool(
+            entry.options.get(CONF_SYNC_GALLERY_NAMES, DEFAULT_SYNC_GALLERY_NAMES)
+        ),
+        "gallery_faces": [
+            {"face_id": str(face_id), "name": str(name)}
+            for face_id, name in sorted(
+                (coordinator.gallery_faces if coordinator is not None else {}).items()
+            )
+        ],
         "show_sidebar": bool(entry.options.get(CONF_SHOW_SIDEBAR, DEFAULT_SHOW_SIDEBAR)),
         "sidebar_title": str(entry.options.get(CONF_SIDEBAR_TITLE) or ""),
         "health": health,
@@ -199,6 +220,7 @@ async def _merge_history(
 
 
 @websocket_api.websocket_command({vol.Required("type"): WS_GET_DATA})
+@websocket_api.require_admin
 @websocket_api.async_response
 async def websocket_get_data(
     hass: HomeAssistant,
@@ -222,6 +244,7 @@ async def websocket_get_data(
         vol.Optional("old_face_id"): str,
     }
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 async def websocket_save_face(
     hass: HomeAssistant,
@@ -266,6 +289,7 @@ async def websocket_save_face(
         vol.Required("face_id"): str,
     }
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 async def websocket_delete_face(
     hass: HomeAssistant,
@@ -294,6 +318,7 @@ async def websocket_delete_face(
         vol.Required("face_id"): str,
     }
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 async def websocket_forget_unknown(
     hass: HomeAssistant,
@@ -320,6 +345,7 @@ async def websocket_forget_unknown(
         vol.Required("entry_id"): str,
     }
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 async def websocket_clear_unknown(
     hass: HomeAssistant,
@@ -349,6 +375,7 @@ async def websocket_clear_unknown(
         ),
     }
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 async def websocket_get_stats(
     hass: HomeAssistant,
@@ -379,6 +406,7 @@ async def websocket_get_stats(
         vol.Optional("date"): str,
     }
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 async def websocket_get_day(
     hass: HomeAssistant,
@@ -425,6 +453,7 @@ async def websocket_get_day(
         ),
     }
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 async def websocket_save_settings(
     hass: HomeAssistant,

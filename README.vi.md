@@ -8,7 +8,7 @@ Custom integration cho Home Assistant, đọc **sự kiện nhận diện khuôn
 
 ## Tính năng
 
-- Poll camera lấy event khuôn mặt; ánh xạ **Face ID → tên** (camera chỉ biết ID).
+- Poll camera lấy event khuôn mặt (mặc định mỗi **5 giây**; entry cũ giữ nguyên khoảng poll đã lưu — tự hạ xuống trong options nếu vẫn đang 10s); ánh xạ **Face ID → tên**.
 - Người lạ được ghi nhận tự động, sau đó có thể đặt tên cho một ID lạ.
 - **Nhiều khuôn mặt trong một event** được xử lý riêng từng người (ví dụ người quen đi cùng người lạ).
 - Chống trùng event, có cooldown cho người quen.
@@ -27,6 +27,7 @@ Custom integration cho Home Assistant, đọc **sự kiện nhận diện khuôn
 
 - Home Assistant **2026.9.4** trở lên (phiên bản tối thiểu được khai báo).
 - Camera Tapo **C260** đã bật nhận diện khuôn mặt trong app Tapo, và tài khoản camera (username + Cloud Password).
+- **Thẻ microSD lắp trong camera** — event khuôn mặt được đọc từ danh sách detection trên thẻ (`searchDetectionList`). Không có thẻ, camera trả `-71114 STORAGE_NOT_EXIST` và không có event nào; integration sẽ báo `no_storage` ở phần sức khoẻ thay vì lỗi setup.
 - Tuỳ chọn: integration [Tapo-Control](https://github.com/JurajNyiri/HomeAssistant-Tapo-Control) cho cùng camera.
 
 ## Môi trường đã thử nghiệm
@@ -156,8 +157,17 @@ Khi tồn tại entry Tapo-Control cho cùng IP camera và controller của nó 
 
 Mọi thứ nằm cục bộ. Thông tin đăng nhập camera lưu trong config entry của Home Assistant (như mọi integration). Ánh xạ Face ID → tên lưu trong options của config entry; danh sách người lạ và lịch sử lưu ở `.storage/tapo_c260_face.*`. Không lưu khuôn mặt hay hình ảnh – chỉ lưu các ID số mà camera báo.
 
+## Tuỳ chọn thử nghiệm (0.2.0, mặc định tắt hết)
+
+Configure → Polling / Dedup. Các tuỳ chọn này **chưa kiểm chứng trên C260 thật**; bật từng cái một và theo dõi sensor sức khoẻ:
+
+- **Entity kích hoạt burst-poll** — chọn một `binary_sensor` người/chuyển động có sẵn (ví dụ từ Tapo-Control/ONVIF). Khi nó bật, integration poll ngay và poll lại sau ~2/5/10 giây thay vì chờ chu kỳ thường. Không mở thêm subscription ONVIF nào.
+- **Xoá khuôn mặt hiện tại sau (giây)** — `0` (mặc định) giữ khuôn mặt cuối cùng vô thời hạn. Khi > 0, `Face Name`/`Face ID`/`Face Recognized` tự xoá sau ngần đó giây không có event mới (`Last Seen` vẫn giữ).
+- **Đồng bộ tên từ gallery của camera** — đọc tên đã đặt trong app Tapo qua `searchFacesInfo` (mỗi giờ, và khi xuất hiện Face ID lạ mới). Ánh xạ Face ID → tên đặt tay luôn thắng tên gallery; người bị gắn thẻ stranger trong gallery vẫn là người lạ.
+
 ## Giới hạn đã biết
 
+- Các tuỳ chọn thử nghiệm ở trên chưa kiểm chứng trên phần cứng thật.
 - Mới thử nghiệm trên một model (C260) với firmware `1.2.3 Build 260805 Rel.20715n` và `1.3.2 Build 260902 Rel.25093n`.
 - Thống kê và lịch sử theo giờ chỉ có từ phiên bản bổ sung chúng.
 - Tên entity là tiếng Anh; trang Face Manager và config flow có tiếng Anh và tiếng Việt.

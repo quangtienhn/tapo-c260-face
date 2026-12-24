@@ -18,8 +18,13 @@ CONF_SIDEBAR_TITLE = "sidebar_title"
 CONF_RETENTION_DAYS = "retention_days"
 CONF_STRANGER_CLEAR_SECONDS = "stranger_clear_seconds"
 CONF_MAX_UNKNOWN_FACES = "max_unknown_faces"
+# Experimental / opt-in (0.2.0): burst-poll trigger, face-state expiry and
+# gallery name sync from the camera. All default off.
+CONF_TRIGGER_ENTITY = "trigger_entity"
+CONF_FACE_CLEAR_SECONDS = "face_clear_seconds"
+CONF_SYNC_GALLERY_NAMES = "sync_gallery_names"
 
-DEFAULT_POLL_INTERVAL = 10
+DEFAULT_POLL_INTERVAL = 5
 DEFAULT_HISTORY_SECONDS = 120
 DEFAULT_DEDUP_SECONDS = 60
 DEFAULT_FACE_NAME = "Stranger"
@@ -38,6 +43,10 @@ MIN_RETENTION_DAYS = 1
 MAX_RETENTION_DAYS = 365
 MIN_MAX_UNKNOWN_FACES = 10
 MAX_MAX_UNKNOWN_FACES = 1000
+DEFAULT_TRIGGER_ENTITY = ""
+DEFAULT_FACE_CLEAR_SECONDS = 0
+MAX_FACE_CLEAR_SECONDS = 3600
+DEFAULT_SYNC_GALLERY_NAMES = False
 
 EVENT_FACE_DETECTED = f"{DOMAIN}_detected"
 

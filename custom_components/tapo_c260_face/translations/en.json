@@ -85,9 +85,12 @@
           "poll_interval": "Polling interval (seconds)",
           "history_seconds": "History window (seconds)",
           "dedup_seconds": "Dedup interval (seconds)",
-          "stranger_clear_seconds": "Auto-off \"Stranger Detected\" after (seconds)"
+          "stranger_clear_seconds": "Auto-off \"Stranger Detected\" after (seconds)",
+          "trigger_entity": "Burst-poll trigger entity (experimental, optional)",
+          "face_clear_seconds": "Clear current face after (seconds, 0 = never, experimental)",
+          "sync_gallery_names": "Sync names from camera gallery (experimental)"
         },
-        "description": "Adjust how often events are read, and dedup."
+        "description": "Adjust how often events are read, and dedup. Experimental options are off by default: a person/motion binary_sensor can trigger burst polling, the current face can auto-clear, and names can sync from the camera gallery (untested on C260)."
       },
       "unknown_faces": {
         "title": "Discovered unknown Face IDs",

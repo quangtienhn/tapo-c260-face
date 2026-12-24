@@ -344,14 +344,24 @@ class TapoC260FaceManager extends HTMLElement {
     if (this._hass) {
       this._load();
     }
-    // Cập nhật thẻ sức khoẻ định kỳ mà không vẽ lại cả trang.
+    // Tự refresh dữ liệu mỗi 10s (current/unknown/health); khi đang sửa
+    // form thì chỉ cập nhật thẻ sức khoẻ, không vẽ lại cả trang.
     clearInterval(this._healthTimer);
-    this._healthTimer = setInterval(() => this._pollHealth(), 15000);
+    this._healthTimer = setInterval(() => this._autoRefresh(), 10000);
   }
 
   disconnectedCallback() {
     clearInterval(this._healthTimer);
     this._healthTimer = null;
+  }
+
+  _autoRefresh() {
+    if (!this._hass || this._saving) return;
+    if (this._editing || (this._draft && this._tab === "settings")) {
+      this._pollHealth();
+      return;
+    }
+    this._load();
   }
 
   async _pollHealth() {
