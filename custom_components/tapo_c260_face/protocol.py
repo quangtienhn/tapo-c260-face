@@ -6,7 +6,6 @@ plain Python.
 """
 from __future__ import annotations
 
-import math
 import re
 from typing import Any
 
@@ -93,25 +92,49 @@ def search_window(
     return int(camera_now - window_seconds), int(camera_now + 60)
 
 
+# The camera can publish a detection-list entry (or fill in its face_id)
+# well after the event's start_time; how late is unmeasured. A narrow
+# window (0.2.0 used max(30, poll*4)s) lets such events fall outside the
+# search range before they ever become visible, so reports arrive late or
+# not at all. Duplicate events from a wide window are already absorbed by
+# the coordinator's seen-set, and a search costs ~100ms, so keep the
+# window wide: history_seconds with a 120s floor, on every poll.
+MIN_SEARCH_WINDOW_SECONDS = 120
+
+
 def compute_window_seconds(
     poll_interval: float,
     history_seconds: float,
     gap_seconds: float | None,
 ) -> int:
-    """Normal poll window, widening after a failure gap.
+    """Search window for one poll: ``history_seconds``, floored at 120s.
 
-    Steady state only needs a few poll cycles of overlap; after failures
-    (or on the first poll, gap=None) look back up to ``history_seconds``
-    so events are not missed. ``history_seconds`` stays the hard cap.
+    Same window for the first poll, steady state and after a failure gap;
+    ``poll_interval``/``gap_seconds`` are kept for call-site compatibility.
+    Values below the floor may stay stored in options; the floor applies
+    at use.
     """
-    history = max(1, int(history_seconds))
-    normal = max(30, int(poll_interval) * 4)
-    if gap_seconds is None:
-        return history
-    if gap_seconds > normal:
-        widened = int(math.ceil(gap_seconds)) + int(poll_interval) * 2
-        return max(min(history, normal), min(history, widened))
-    return min(history, normal)
+    return max(int(history_seconds), MIN_SEARCH_WINDOW_SECONDS)
+
+
+def event_lag_seconds(now_ts: float, start_time: Any) -> float | None:
+    """Seconds between an event's start_time and HA first seeing it.
+
+    ``start_time`` must already be converted to HA epoch time (the API
+    layer applies the camera-clock correction). Millisecond timestamps
+    are normalized. The result is signed and unclamped: a negative lag
+    means the camera clock runs ahead of HA or the correction is off.
+    Returns None when start_time is missing or unusable.
+    """
+    try:
+        start = float(start_time)
+    except (TypeError, ValueError):
+        return None
+    if start > 10_000_000_000:
+        start /= 1000.0
+    if start <= 0:
+        return None
+    return round(now_ts - start, 1)
 
 
 def _adjust_timestamp(value: Any, correction: float) -> Any:

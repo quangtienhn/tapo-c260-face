@@ -157,6 +157,10 @@ Khi tồn tại entry Tapo-Control cho cùng IP camera và controller của nó 
 
 Mọi thứ nằm cục bộ. Thông tin đăng nhập camera lưu trong config entry của Home Assistant (như mọi integration). Ánh xạ Face ID → tên lưu trong options của config entry; danh sách người lạ và lịch sử lưu ở `.storage/tapo_c260_face.*`. Không lưu khuôn mặt hay hình ảnh – chỉ lưu các ID số mà camera báo.
 
+## Cửa sổ search và độ trễ event (0.2.2)
+
+Mỗi lần poll, integration hỏi camera các event trong một cửa sổ search: chính là tuỳ chọn **History window**, với **mức tối thiểu hiệu dụng 120 giây** (giá trị đã lưu dưới 120 vẫn giữ nguyên; mức sàn áp dụng khi poll). Camera có thể công bố event vào detection list, hoặc điền `face_id`, chậm hơn nhiều so với lúc event bắt đầu — cửa sổ hẹp hơn (0.2.0/0.2.1 dùng 30s khi poll 5s) có thể bỏ sót các event như vậy cho tới đoạn ghi kế tiếp, khiến khuôn mặt bị báo muộn. Health trong Face Manager hiện **độ trễ event gần nhất**: Home Assistant lần đầu thấy event sau start time của camera bao nhiêu giây. Nếu độ trễ tiến gần history window, hãy tăng cửa sổ lên. Độ trễ âm nghĩa là đồng hồ camera chạy trước Home Assistant.
+
 ## Tuỳ chọn thử nghiệm (0.2.0, mặc định tắt hết)
 
 Configure → Polling / Dedup, hoặc Face Manager → Cài đặt → Thử nghiệm. Các tuỳ chọn này **chưa kiểm chứng trên C260 thật**; bật từng cái một và theo dõi sensor sức khoẻ:

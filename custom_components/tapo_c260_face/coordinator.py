@@ -72,7 +72,7 @@ from .const import (
     MIN_STRANGER_CLEAR_SECONDS,
 )
 from .history import FaceHistory
-from .protocol import compute_window_seconds
+from .protocol import compute_window_seconds, event_lag_seconds
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -143,6 +143,11 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_error_time: datetime | None = None
         self._dedup_skipped = 0
         self._events_processed = 0
+        # Độ trễ event gần nhất: giờ HA lần đầu thấy event trừ start_time
+        # của camera (đã hiệu chỉnh lệch giờ). Đo độ chậm camera công bố
+        # event vào detection list; âm = đồng hồ camera chạy trước HA.
+        self._last_event_lag_seconds: float | None = None
+        self._last_event_time: str | None = None
         # Binary sensor "Stranger Detected" + event entity.
         self.stranger_active = False
         self._stranger_unsub: Callable[[], None] | None = None
@@ -412,6 +417,8 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             "last_error_time": self._last_error_time.isoformat() if self._last_error_time else None,
             "dedup_skipped": self._dedup_skipped,
             "events_processed": self._events_processed,
+            "last_event_lag_seconds": self._last_event_lag_seconds,
+            "last_event_time": self._last_event_time,
         }
 
     async def _async_poll(self) -> dict[str, Any]:
@@ -590,6 +597,15 @@ class TapoC260Coordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if baseline:
                     # History có sẵn lúc khởi động: chỉ làm mốc.
                     continue
+
+                # Ghi độ trễ ngay lần đầu thấy (face_id, event), trước
+                # quyết định dedup: event bị dedup bỏ qua vẫn là lần đầu
+                # thấy, và lag đo độ chậm công bố của camera chứ không
+                # phải độ chậm báo cáo sau cooldown.
+                lag = event_lag_seconds(time.time(), event.get("start_time"))
+                if lag is not None:
+                    self._last_event_lag_seconds = lag
+                    self._last_event_time = event_time
 
                 if recognized:
                     # Cooldown theo Face ID cho các event MỚI của người quen.

@@ -157,6 +157,10 @@ When a Tapo-Control config entry for the same camera IP exists and its controlle
 
 Everything stays local. Camera credentials are stored in the Home Assistant config entry (like any integration). Face-ID → name mappings are stored in the config entry options; stranger lists and history are stored in `.storage/tapo_c260_face.*`. No faces or images are stored – only the numeric IDs the camera reports.
 
+## Search window and event lag (0.2.2)
+
+Each poll asks the camera for detection events in a search window: the **History window** setting, with an **effective minimum of 120 seconds** (a stored value below 120 stays stored; the floor applies when polling). The camera may publish a detection-list entry, or fill in its `face_id`, well after the event started — a narrower window (0.2.0/0.2.1 used 30s at a 5s poll) can miss such events until a later recording segment, so faces were reported late. Face Manager health shows the **latest event lag**: how many seconds after the event's camera start time Home Assistant first saw it. If the lag approaches your history window, raise the window. A negative lag means the camera clock runs ahead of Home Assistant.
+
 ## Experimental options (0.2.0, all off by default)
 
 Configure → Polling / Dedup, or Face Manager → Settings → Experimental. These are **untested on real C260 hardware**; enable one at a time and watch the health sensors:
