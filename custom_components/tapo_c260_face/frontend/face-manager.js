@@ -41,6 +41,7 @@ const I18N = {
     "hFailuresTotal": "(tổng {n})",
     "hEvents": "Event xử lý",
     "hDedup": "bỏ do dedup",
+    "hEventLag": "Độ trễ event gần nhất",
     "hBanner": "Camera có thể đang mất kết nối — lúc này \"không thấy ai\" chưa chắc là không có ai.",
     "hLastError": "Lỗi gần nhất ({when}): {err}",
     "dayPrev": "‹ Hôm trước",
@@ -58,7 +59,7 @@ const I18N = {
     "sPollInterval": "Polling interval (giây)",
     "sPollIntervalHint": "Bao lâu hỏi camera một lần.",
     "sHistory": "History window (giây)",
-    "sHistoryHint": "Cửa sổ event lấy mỗi lần poll.",
+    "sHistoryHint": "Cửa sổ event lấy mỗi lần poll, tối thiểu hiệu dụng 120 giây (camera có thể công bố event chậm). Nếu độ trễ event gần nhất tiến gần cửa sổ này, hãy tăng lên.",
     "sDedup": "Dedup người quen (giây)",
     "sDedupHint": "Cooldown cho cùng một người quen. 0 = tắt. Người lạ không bị dedup.",
     "sStranger": "Tự tắt \"Stranger Detected\" sau (giây)",
@@ -184,6 +185,7 @@ const I18N = {
     "hFailuresTotal": "(total {n})",
     "hEvents": "Events processed",
     "hDedup": "skipped by dedup",
+    "hEventLag": "Latest event lag",
     "hBanner": "The camera may be disconnected — \"nobody seen\" does not necessarily mean nobody is there.",
     "hLastError": "Last error ({when}): {err}",
     "dayPrev": "‹ Previous day",
@@ -201,7 +203,7 @@ const I18N = {
     "sPollInterval": "Polling interval (seconds)",
     "sPollIntervalHint": "How often the camera is queried.",
     "sHistory": "History window (seconds)",
-    "sHistoryHint": "Event window requested on each poll.",
+    "sHistoryHint": "Event window requested on each poll, with an effective minimum of 120 seconds (the camera may publish events late). Raise it if the latest event lag approaches this window.",
     "sDedup": "Known-person dedup (seconds)",
     "sDedupHint": "Cooldown for the same known person. 0 = off. Strangers are never deduplicated.",
     "sStranger": "Auto-off \"Stranger Detected\" after (seconds)",
@@ -730,6 +732,7 @@ class TapoC260FaceManager extends HTMLElement {
         <span class="kv">${this._t("hMode")}: <b>${this._esc(mode)}</b></span>
         <span class="kv">${this._t("hFailures")}: <b>${h.consecutive_failures}</b> ${this._t("hFailuresTotal", { n: h.total_failures })}</span>
         <span class="kv">${this._t("hEvents")}: <b>${h.events_processed}</b> · ${this._t("hDedup")}: <b>${h.dedup_skipped}</b></span>
+        ${h.last_event_lag_seconds == null ? "" : `<span class="kv">${this._t("hEventLag")}: <b>${Number(h.last_event_lag_seconds).toFixed(1)} s</b></span>`}
       </div>
       ${bad ? `<div class="banner">${this._t("hBanner")}${h.last_error ? " " + this._esc(this._t("hLastError", { when: this._rel(h.last_error_time), err: h.last_error })) : ""}</div>` : ""}`;
   }

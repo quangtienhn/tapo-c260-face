@@ -79,20 +79,42 @@ class TimeCorrectionTest(unittest.TestCase):
 
 
 class WindowTest(unittest.TestCase):
-    def test_first_poll_uses_history(self):
-        self.assertEqual(protocol.compute_window_seconds(5, 120, None), 120)
+    def test_floor_120_applies_below_history(self):
+        # Real install that regressed: poll 5s, history 60s -> was 30s.
+        self.assertEqual(protocol.compute_window_seconds(5, 60, 5), 120)
+        self.assertEqual(protocol.compute_window_seconds(5, 30, 5), 120)
+        self.assertEqual(protocol.compute_window_seconds(2, 60, 2), 120)
 
-    def test_steady_state_narrow(self):
-        self.assertEqual(protocol.compute_window_seconds(5, 120, 5), 30)
-        self.assertEqual(protocol.compute_window_seconds(10, 120, 10), 40)
-        self.assertEqual(protocol.compute_window_seconds(2, 120, 2), 30)
+    def test_history_above_floor_wins(self):
+        self.assertEqual(protocol.compute_window_seconds(5, 180, 5), 180)
+        self.assertEqual(protocol.compute_window_seconds(10, 300, 10), 300)
 
-    def test_gap_widens_up_to_history(self):
-        self.assertEqual(protocol.compute_window_seconds(5, 120, 90), 100)
-        self.assertEqual(protocol.compute_window_seconds(5, 120, 600), 120)
+    def test_first_poll_and_gap_use_same_window(self):
+        self.assertEqual(protocol.compute_window_seconds(5, 60, None), 120)
+        self.assertEqual(protocol.compute_window_seconds(5, 180, None), 180)
+        self.assertEqual(protocol.compute_window_seconds(5, 60, 600), 120)
+        self.assertEqual(protocol.compute_window_seconds(5, 180, 600), 180)
 
-    def test_history_is_hard_cap(self):
-        self.assertEqual(protocol.compute_window_seconds(60, 30, 60), 30)
+
+class EventLagTest(unittest.TestCase):
+    def test_lag_seconds(self):
+        self.assertEqual(protocol.event_lag_seconds(1_700_000_045.0, 1_700_000_000), 45.0)
+
+    def test_lag_rounded_one_decimal(self):
+        self.assertEqual(protocol.event_lag_seconds(100.26, 100), 0.3)
+
+    def test_negative_lag_not_clamped(self):
+        self.assertEqual(protocol.event_lag_seconds(1_700_000_000.0, 1_700_000_012), -12.0)
+
+    def test_millisecond_start_time(self):
+        self.assertEqual(
+            protocol.event_lag_seconds(1_700_000_045.0, 1_700_000_000_000), 45.0
+        )
+
+    def test_unusable_start_time(self):
+        self.assertIsNone(protocol.event_lag_seconds(100.0, None))
+        self.assertIsNone(protocol.event_lag_seconds(100.0, "soon"))
+        self.assertIsNone(protocol.event_lag_seconds(100.0, 0))
 
 
 class GalleryTest(unittest.TestCase):
